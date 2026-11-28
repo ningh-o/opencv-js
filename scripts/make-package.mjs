@@ -48,10 +48,6 @@ if (size < 1024 * 1024) {
 const outDir = values.out;
 mkdirSync(outDir, { recursive: true });
 copyFileSync(artifact, `${outDir}/opencv.js`);
-// Generate index.d.ts from THIS artifact so the declarations can never drift
-// from what is being published.
-const genTypesPath = fileURLToPath(new URL("./gen-types.mjs", import.meta.url));
-execFileSync(process.execPath, [genTypesPath, "--dir", outDir], { stdio: "inherit" });
 try {
   copyFileSync(`${values["opencv-dir"]}/LICENSE`, `${outDir}/LICENSE`);
 } catch {
@@ -74,7 +70,15 @@ const packageJson = {
   homepage: repoUrl,
   bugs: `${repoUrl}/issues`,
 };
+// Write package.json BEFORE generating types: gen-types loads dist/opencv.js
+// and Node picks the module format from the nearest package.json — with none,
+// it would inherit the repo root's "type": "module" and load the sloppy-mode
+// UMD artifact as strict ESM, which throws.
 writeFileSync(`${outDir}/package.json`, `${JSON.stringify(packageJson, null, 2)}\n`);
+// Generate index.d.ts from THIS artifact so the declarations can never drift
+// from what is being published.
+const genTypesPath = fileURLToPath(new URL("./gen-types.mjs", import.meta.url));
+execFileSync(process.execPath, [genTypesPath, "--dir", outDir], { stdio: "inherit" });
 
 const readme = `# ${values.name}
 

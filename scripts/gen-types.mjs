@@ -11,8 +11,8 @@
 // Usage: node scripts/gen-types.mjs --dir dist
 
 import { readFileSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { parseArgs } from "node:util";
-import { pathToFileURL } from "node:url";
 import { resolve } from "node:path";
 
 const args = parseArgs({ options: { dir: { type: "string", default: "dist" } } });
@@ -20,8 +20,11 @@ const artifactPath = resolve(args.values.dir, "opencv.js");
 const outPath = resolve(args.values.dir, "index.d.ts");
 const templatePath = resolve(import.meta.dirname, "../types/template.d.ts");
 
-const mod = await import(pathToFileURL(artifactPath).href);
-const cv = await mod.default;
+// Load the artifact via CJS require: the UMD wrapper contains sloppy-mode-only
+// code (`Module = {}` implicit global), which would throw if evaluated as ESM
+// (e.g. when the nearest package.json sets "type": "module").
+const require = createRequire(import.meta.url);
+const cv = await require(artifactPath);
 
 // Names of the interfaces curated in the template (every one must exist as a
 // constructible class in the artifact, otherwise the template has drifted).
