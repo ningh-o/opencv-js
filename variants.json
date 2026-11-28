@@ -8,12 +8,8 @@
     "npmTag": "latest"
   },
   "core": {
-    "description": "Tree-shaken build exposing only the core and imgproc JS API (photo stays compiled but unbound: the OpenCV 5.x binding generator hardcodes using namespace cv::segmentation, which moved from imgproc to photo in 5.x)",
-    "disableModules": [
-      "calib3d", "_3d", "calib",
-      "dnn", "features2d", "features", "flann",
-      "objdetect", "video", "geometry"
-    ],
+    "description": "Tree-shaken build exposing only the core and imgproc JS API. All OpenCV modules stay compiled and wrapped (the OpenCV 5.x binding generator fails to wrap non-core modules when they are pruned at the CMake level); the whitelist filter limits the generated bindings and the linker drops the unreferenced code.",
+    "disableModules": [],
     "configFilter": ["core", "imgproc"],
     "npmSuffix": "core",
     "npmRevision": 0,
