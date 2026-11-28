@@ -77,7 +77,10 @@ fi
 # clang emits a deprecation pragma for every use: the diagnostic flood dominates
 # job logs (hundreds of MB) and bloats compiler memory. The header gates these
 # pragmas on __DEPRECATED, so undefine it; real errors are unaffected.
-BUILD_ARGS+=(--build_flags="-U__DEPRECATED")
+# NOTE the trailing space: OpenCV 4.9-4.10 concatenate build_flags with the next
+# flag without a separator (fixed upstream in 4.11), so without it the flag
+# glues to '-s EXPORTED_FUNCTIONS=...' and breaks every configure test.
+BUILD_ARGS+=(--build_flags="-U__DEPRECATED ")
 
 # Apply per-version source patches (patches/<version>/*.patch), when present.
 # These carry fixes that an old OpenCV tag needs in order to compile with the

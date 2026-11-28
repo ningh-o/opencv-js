@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # publish-dist.sh — Publish packaged build artifacts to npm. CI-only.
 #
-# Runs in the sequential release job (not the parallel build matrix) so that the
-# `latest` dist-tag deterministically ends up on the highest published version:
-# artifacts are published in ascending npm-version order, and the default variant
-# publishes with --tag latest while suffixed variants publish under their variant
-# tag (e.g. core).
+# Runs in the sequential release job (not the parallel build matrix) so that
+# dist-tags converge deterministically: artifacts are published in ascending
+# npm-version order, and a family tag ("latest" for plain versions, the variant
+# name for suffixed ones, e.g. core) is only moved when the version being
+# published is the highest member of its family on the registry. A partial run
+# (older versions missing while newer ones are already published) must not drag
+# the family tag backward — in that case the npm version string itself is used
+# as a neutral tag.
 #
 # Usage: publish-dist.sh <downloaded-artifacts-root>
 set -euo pipefail
@@ -29,12 +32,41 @@ for dir in $(ls "$root" | sort -V); do
     continue
   fi
 
-  # dist-tag: "latest" for plain versions; the variant name for suffixed ones
-  # (e.g. 5.1.0-core.0 -> core).
-  tag="latest"
+  # Family tag: "latest" for plain versions, the variant name for suffixed ones
+  # (e.g. 5.1.0-core.0 -> core). suffix="" selects the plain family.
+  family="latest"
+  suffix=""
   if [[ "$version" == *-* ]]; then
-    tag="${version##*-}"
-    tag="${tag%.*}"
+    family="${version##*-}"
+    family="${family%.*}"
+    suffix="$family"
+  fi
+
+  # Highest version of this family currently on the registry (semver-aware).
+  highest="$(npm view "$name" versions --json 2>/dev/null | suffix="$suffix" python3 -c '
+import json, os, re
+import sys
+suffix = os.environ["suffix"]
+def key(v):
+    return tuple(int(x) for x in v.split("."))
+members = []
+for v in json.load(sys.stdin):
+    if suffix:
+        m = re.match(r"^(\d+\.\d+\.\d+)-" + re.escape(suffix) + r"\.\d+$", v)
+        if m:
+            members.append(m.group(1))
+    elif re.match(r"^\d+\.\d+\.\d+$", v):
+        members.append(v)
+print(max(members, key=key) if members else "0.0.0")
+')"
+
+  # Move the family tag only when this version is at the top of its family.
+  base="${version%%-*}"
+  maxv="$(printf '%s\n%s\n' "$highest" "$base" | sort -V | tail -n1)"
+  if [ "$base" = "$maxv" ]; then
+    tag="$family"
+  else
+    tag="$version"
   fi
 
   echo "Publishing ${name}@${version} (dist-tag: ${tag})"
