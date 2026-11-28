@@ -73,6 +73,25 @@ if [ -n "$EXTRA_BUILD_FLAGS" ]; then
   BUILD_ARGS+=(--build_flags="$EXTRA_BUILD_FLAGS")
 fi
 
+# Older OpenCV versions call the deprecated wasm_simd128.h macro aliases, and
+# clang emits a deprecation pragma for every use: the diagnostic flood dominates
+# job logs (hundreds of MB) and bloats compiler memory. The header gates these
+# pragmas on __DEPRECATED, so undefine it; real errors are unaffected.
+BUILD_ARGS+=(--build_flags="-U__DEPRECATED")
+
+# Apply per-version source patches (patches/<version>/*.patch), when present.
+# These carry fixes that an old OpenCV tag needs in order to compile with the
+# pinned Emscripten version. A patch that no longer applies fails the build.
+patch_dir="$root/patches/$OPENCV_VERSION"
+if [ -d "$patch_dir" ]; then
+  shopt -s nullglob
+  for patch_file in "$patch_dir"/*.patch; do
+    echo "Applying patch: $patch_file"
+    git -C "$root/opencv" apply --whitespace=nowarn "$patch_file"
+  done
+  shopt -u nullglob
+fi
+
 echo "Build command: python3 opencv/platforms/js/build_js.py ${BUILD_ARGS[*]}"
 python3 "$root/opencv/platforms/js/build_js.py" "${BUILD_ARGS[@]}"
 

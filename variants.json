@@ -8,8 +8,12 @@
     "npmTag": "latest"
   },
   "core": {
-    "description": "Tree-shaken build limited to the core and imgproc modules (much smaller WebAssembly bundle)",
-    "disableModules": ["calib3d", "dnn", "features2d", "features", "flann", "photo", "objdetect", "video", "geometry"],
+    "description": "Tree-shaken build exposing only the core and imgproc JS API (photo stays compiled but unbound: the OpenCV 5.x binding generator hardcodes using namespace cv::segmentation, which moved from imgproc to photo in 5.x)",
+    "disableModules": [
+      "calib3d", "_3d", "calib",
+      "dnn", "features2d", "features", "flann",
+      "objdetect", "video", "geometry"
+    ],
     "configFilter": ["core", "imgproc"],
     "npmSuffix": "core",
     "npmRevision": 0,

@@ -33,6 +33,7 @@ console.log(cv.getBuildInformation());
   | `core` | `X.Y.Z-core.0` | `core` | core + imgproc only, a much smaller bundle |
 
   Tree-shaking for WebAssembly happens at build time: whole modules are pruned via CMake options and the JS binding whitelist is filtered to the kept modules, letting the linker drop the rest.
+- Older versions that need source fixes to compile take patch files under `patches/<version>/` (made by cloning the OpenCV tag, applying the fix, and saving the `git diff`); they are applied automatically before the build, and versions may also override `emsdk`/`cmakeOptions`/`buildFlags` in `versions.json`.
 
 - Builds target WebAssembly + SIMD. Every published build also has a GitHub Release (`v<opencv-version>`) with the raw artifacts and SHA256 checksums.
 

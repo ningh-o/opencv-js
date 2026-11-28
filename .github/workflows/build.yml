@@ -82,16 +82,15 @@ jobs:
             const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
             const stepOutcomes = ${{ toJson(steps) }};
             const failedSteps = Object.entries(stepOutcomes)
-              .filter(([, step]) => step.outcome === 'failure')
-              .map(([name]) => `- ${name}`)
-              .join('\n') || '- (unknown, see run logs)';
+              .map(([name, step]) => `- ${name}: ${step.conclusion ?? step.outcome ?? 'unknown'}`)
+              .join('\n') || '- (no steps captured)';
             const summary = `${{ steps.plan.outputs.summary }}` || '(no plan output captured)';
             const body = [
               '## Build plan failed',
               '',
               'The npm availability preflight (`scripts/plan-build.mjs`) failed, so nothing was built.',
               '',
-              '**Failed steps:**',
+              '**Steps:**',
               failedSteps,
               '',
               'Plan output:',
@@ -193,23 +192,6 @@ jobs:
             --repository-url "${{ github.server_url }}/${{ github.repository }}" \
             --out dist
 
-      - name: Upgrade npm (OIDC trusted publishing needs npm >= 11.5.1)
-        run: npm install -g npm@latest
-
-      - name: Publish to npm
-        run: |
-          package_name="${{ matrix.packageName }}"
-          npm_version="${{ matrix.npmVersion }}"
-          if npm view "${package_name}@${npm_version}" version > /dev/null 2>&1; then
-            echo "${package_name}@${npm_version} is already published — skipping publish"
-            exit 0
-          fi
-          # Retry once: concurrent publishes of different versions of the same
-          # package can occasionally hit a registry write race. Scoped packages
-          # default to "restricted", so --access public is mandatory.
-          npm publish ./dist --provenance --access public --tag "${{ matrix.npmTag }}" \
-            || npm publish ./dist --provenance --access public --tag "${{ matrix.npmTag }}"
-
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
@@ -230,9 +212,8 @@ jobs:
             const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
             const stepOutcomes = ${{ toJson(steps) }};
             const failedSteps = Object.entries(stepOutcomes)
-              .filter(([, step]) => step.outcome === 'failure')
-              .map(([name]) => `- ${name}`)
-              .join('\n') || '- (unknown, see run logs)';
+              .map(([name, step]) => `- ${name}: ${step.conclusion ?? step.outcome ?? 'unknown'}`)
+              .join('\n') || '- (no steps captured)';
             const body = [
               '## OpenCV.js build failure',
               '',
@@ -243,7 +224,7 @@ jobs:
               `| npm version | ${npmVersion} |`,
               `| Run | ${runUrl} |`,
               '',
-              '**Failed steps:**',
+              '**Steps:**',
               failedSteps,
               '',
               'Troubleshooting hints:',
@@ -276,11 +257,11 @@ jobs:
             }
 
   release:
-    name: Publish GitHub releases
+    name: Publish to npm & GitHub releases
     needs: [plan, build]
-    # 'failure' means some matrix jobs failed but others succeeded — release what
-    # was built (make-releases.sh skips versions without artifacts) instead of
-    # holding successful builds hostage to a single failed version.
+    # 'failure' means some matrix jobs failed but others succeeded — publish what
+    # was built (both scripts skip versions without artifacts) instead of holding
+    # successful builds hostage to a single failed version.
     if: ${{ !cancelled() && (needs.build.result == 'success' || needs.build.result == 'failure') }}
     runs-on: ubuntu-latest
     steps:
@@ -291,30 +272,42 @@ jobs:
           pattern: dist-*
           path: dists
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Upgrade npm (OIDC trusted publishing needs npm >= 11.5.1)
+        run: npm install -g npm@latest
+
+      # Publishing runs here — sequentially, in ascending version order — instead
+      # of in the parallel build matrix, so the `latest` dist-tag always ends up
+      # on the highest published version.
+      - name: Publish to npm
+        run: bash scripts/publish-dist.sh dists
+
       - name: Create or refresh GitHub releases
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: bash scripts/make-releases.sh dists
 
-      - name: Report release failure
+      - name: Report publish/release failure
         if: failure()
         uses: actions/github-script@v7
         with:
           script: |
-            const title = 'GitHub release publishing failed';
+            const title = 'npm publish or GitHub release failed';
             const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
             const stepOutcomes = ${{ toJson(steps) }};
             const failedSteps = Object.entries(stepOutcomes)
-              .filter(([, step]) => step.outcome === 'failure')
-              .map(([name]) => `- ${name}`)
-              .join('\n') || '- (unknown, see run logs)';
+              .map(([name, step]) => `- ${name}: ${step.conclusion ?? step.outcome ?? 'unknown'}`)
+              .join('\n') || '- (no steps captured)';
             const body = [
               '## GitHub release publishing failure',
               '',
               'The npm builds succeeded but creating/refreshing the GitHub Releases failed.',
               '',
-              '**Failed steps:**',
+              '**Steps:**',
               failedSteps,
               '',
               `Run: ${runUrl}`,
