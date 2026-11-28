@@ -272,20 +272,36 @@ jobs:
           pattern: dist-*
           path: dists
 
+      # When every build job failed there are no artifacts at all — skip
+      # publishing quietly instead of failing and opening a noise issue.
+      - name: Check for build artifacts
+        id: artifacts
+        run: |
+          if [ -d dists ] && [ -n "$(ls -A dists 2>/dev/null)" ]; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            echo "No build artifacts — nothing to publish or release"
+          fi
+
       - uses: actions/setup-node@v4
+        if: steps.artifacts.outputs.found == 'true'
         with:
           node-version: 22
 
       - name: Upgrade npm (OIDC trusted publishing needs npm >= 11.5.1)
+        if: steps.artifacts.outputs.found == 'true'
         run: npm install -g npm@latest
 
       # Publishing runs here — sequentially, in ascending version order — instead
       # of in the parallel build matrix, so the `latest` dist-tag always ends up
       # on the highest published version.
       - name: Publish to npm
+        if: steps.artifacts.outputs.found == 'true'
         run: bash scripts/publish-dist.sh dists
 
       - name: Create or refresh GitHub releases
+        if: steps.artifacts.outputs.found == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
