@@ -5,7 +5,7 @@
 # the `latest` dist-tag converges deterministically: artifacts are published
 # in ascending npm-version order, and the `latest` tag is only moved when the
 # version being published is at the top of the plain-version family on the
-# registry. Older republishes (explicit `npmVersion` overrides like 5.1.0-2)
+# registry. Older republishes (explicit `npmVersion` overrides like 5.1.0-rev.2)
 # get a fixed neutral `legacy` tag so they can never drag the tag backward.
 #
 # Usage: publish-dist.sh <downloaded-artifacts-root>
@@ -18,7 +18,7 @@ if [ ! -d "$root" ]; then
   exit 1
 fi
 
-# sort -V orders plain versions before their numeric-suffix republishes and
+# sort -V orders plain versions before their rev-suffix republishes and
 # lower versions before higher ones (dist-4.9.0 < dist-4.9.0-2 < dist-4.10.0).
 for dir in $(ls "$root" | sort -V); do
   # Absolute path: a relative path like "dists/dist-5.0.0" would be parsed by
@@ -33,7 +33,7 @@ for dir in $(ls "$root" | sort -V); do
   fi
 
   # Highest PLAIN version (X.Y.Z) currently on the registry. Republishes with
-  # a numeric suffix (X.Y.Z-N) are compared against this: at or above it they
+  # a rev suffix (X.Y.Z-rev.N) are compared against this: at or above it they
   # may move `latest`, below it they get the neutral `legacy` tag.
   highest="$(npm view "$name" versions --json 2>/dev/null | python3 -c '
 import json, re

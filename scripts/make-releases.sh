@@ -4,7 +4,7 @@
 # Expects artifact directories named dist-<npmVersion> (as uploaded by the
 # build workflow), each containing the packaged opencv.js. The release is
 # tagged v<base-version> where base is the OpenCV version without any republish
-# suffix (e.g. artifacts dist-5.1.0 and dist-5.1.0-2 both land on v5.1.0); an
+# suffix (e.g. artifacts dist-5.1.0 and dist-5.1.0-rev.2 both land on v5.1.0); an
 # existing release gets its assets and notes overwritten so reruns stay
 # idempotent.
 #
@@ -30,7 +30,7 @@ if [ -n "$package_json" ]; then
 fi
 
 # Artifact names dist-<npmVersion> -> unique base versions by stripping the
-# dist- prefix and any republish suffix (-N).
+# dist- prefix and any republish suffix (-rev.N).
 bases="$(ls "$root" | sed -E 's/^dist-//' | sed -E 's/-.*//' | sort -u)"
 
 for base in $bases; do

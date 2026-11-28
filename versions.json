@@ -5,13 +5,13 @@
     "emsdk": "4.0.20"
   },
   "versions": [
-    { "version": "4.9.0" },
-    { "version": "4.10.0" },
-    { "version": "4.11.0" },
-    { "version": "4.12.0" },
-    { "version": "4.13.0" },
-    { "version": "4.14.0" },
-    { "version": "5.0.0" },
-    { "version": "5.1.0" }
+    { "version": "4.9.0", "npmVersion": "4.9.0-rev.2" },
+    { "version": "4.10.0", "npmVersion": "4.10.0-rev.2" },
+    { "version": "4.11.0", "npmVersion": "4.11.0-rev.2" },
+    { "version": "4.12.0", "npmVersion": "4.12.0-rev.2" },
+    { "version": "4.13.0", "npmVersion": "4.13.0-rev.2" },
+    { "version": "4.14.0", "npmVersion": "4.14.0-rev.2" },
+    { "version": "5.0.0", "npmVersion": "5.0.0-rev.2" },
+    { "version": "5.1.0", "npmVersion": "5.1.0-rev.2" }
   ]
 }

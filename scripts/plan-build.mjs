@@ -124,7 +124,8 @@ if (packageStatus !== "published") {
 // 3. Build the matrix from every manifest version whose npm version is missing.
 // npm versions are immutable, so a recipe change that requires republishing is
 // expressed with an explicit npmVersion override on the manifest entry
-// (e.g. "npmVersion": "5.1.0-2"); without one the npm version equals the
+// (e.g. "npmVersion": "5.1.0-rev.2" — the rev counter is the republish round);
+// without one the npm version equals the
 // OpenCV version.
 const include = [];
 let missingCount = 0;
