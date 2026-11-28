@@ -79,7 +79,15 @@ writeFileSync(`${outDir}/package.json`, `${JSON.stringify(packageJson, null, 2)}
 const genTypesPath = fileURLToPath(new URL("./gen-types.mjs", import.meta.url));
 execFileSync(
   process.execPath,
-  [genTypesPath, "--dir", outDir, "--note", `${values.name}@${values["npm-version"]}`],
+  [
+    genTypesPath,
+    "--dir",
+    outDir,
+    "--note",
+    `${values.name}@${values["npm-version"]}`,
+    "--docs-url",
+    `https://docs.opencv.org/${values.version}/`,
+  ],
   { stdio: "inherit" },
 );
 

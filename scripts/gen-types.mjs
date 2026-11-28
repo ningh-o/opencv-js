@@ -3,15 +3,20 @@
 //
 // The declarations must never drift from what was published, so they are
 // generated FROM the artifact itself at packaging time:
-// - every exported member is enumerated at runtime and typed by its actual kind;
+// - every exported member is enumerated at runtime, typed by its actual kind
+//   and grouped into constants / classes / free functions sections;
 // - for every embind class, the prototype method names are emitted as an
 //   instance interface, giving accurate IDE completion for the full API;
 // - a small set of curated interfaces (types/template.d.ts) provide precise
 //   signatures for the frozen core types (Mat, Point, Rect, ...). Generation
 //   FAILS if a curated class disappears from the artifact — drift surfaces as
 //   a build failure (and thus an issue), never as stale declarations.
+// - types/template.d.ts carries the usage and memory-model documentation and
+//   is the output's header; the generated provenance (package, surface
+//   counts, docs URL) is injected at a marker line so it stays accurate for
+//   every build.
 //
-// Usage: node scripts/gen-types.mjs --dir dist [--note "..."]
+// Usage: node scripts/gen-types.mjs --dir dist [--note "..."] [--docs-url URL]
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -22,6 +27,7 @@ const args = parseArgs({
   options: {
     dir: { type: "string", default: "dist" },
     note: { type: "string", default: "" },
+    "docs-url": { type: "string", default: "" },
   },
 });
 const artifactPath = resolve(args.values.dir, "opencv.js");
@@ -62,8 +68,20 @@ const instanceMethods = (fn) => {
   return [...names].filter((n) => n !== "constructor" && safeIdent(n)).sort();
 };
 
+// Documentation for the methods emscripten's embind attaches to EVERY handle
+// class — the only generated members whose semantics are fully known.
+const HANDLE_METHOD_DOCS = {
+  delete: " Frees the backing native object; the instance must not be used afterwards.",
+  isDeleted: " True once delete() has been called.",
+  deleteLater:
+    " Schedules deletion of the native object for when the emscripten runtime next processes deferred work (deferred alternative to delete()).",
+};
+
 const curated = new Set(curatedNames);
-const memberLines = [];
+// Member entries carry their source name so each section can be sorted by
+// name; multi-line entries (documented members) would otherwise sort by their
+// first comment line.
+const buckets = { constants: [], classes: [], functions: [], others: [] };
 const instanceInterfaces = [];
 const generated = new Set();
 
@@ -73,27 +91,40 @@ for (const name of Object.keys(cv)) {
   const value = cv[name];
 
   if (typeof value === "number") {
-    memberLines.push(`  readonly ${name}: number;`);
+    buckets.constants.push({ name, text: `  readonly ${name}: number;` });
     continue;
   }
   if (typeof value !== "function") {
-    memberLines.push(`  ${name}: any;`);
+    buckets.others.push({ name, text: `  ${name}: any;` });
     continue;
   }
 
   if (isClass(value)) {
     if (!curated.has(name)) {
       const methods = instanceMethods(value)
-        .map((m) => `  ${m}(...args: any[]): any;`)
+        .map((m) => {
+          const doc = HANDLE_METHOD_DOCS[m];
+          return doc
+            ? `  /**${doc} */\n  ${m}(...args: any[]): any;`
+            : `  ${m}(...args: any[]): any;`;
+        })
         .join("\n");
-      instanceInterfaces.push(`export interface ${name}Instance {\n${methods}\n}`);
-      memberLines.push(`  ${name}: { new (...args: any[]): ${name}Instance };`);
+      instanceInterfaces.push(
+        `/** Methods available on a cv.${name} instance (generated; arguments and results are typed any). */\nexport interface ${name}Instance {\n${methods}\n}`,
+      );
+      buckets.classes.push({
+        name,
+        text: `  ${name}: { new (...args: any[]): ${name}Instance };`,
+      });
     } else {
-      memberLines.push(`  ${name}: { new (...args: any[]): ${name} };`);
+      buckets.classes.push({
+        name,
+        text: `  /** See the ${name} interface below for usage and memory notes. */\n  ${name}: { new (...args: any[]): ${name} };`,
+      });
     }
     continue;
   }
-  memberLines.push(`  ${name}: (...args: any[]) => any;`);
+  buckets.functions.push({ name, text: `  ${name}: (...args: any[]) => any;` });
 }
 
 // Anti-drift check: every curated interface must be backed by the artifact.
@@ -104,22 +135,46 @@ if (missing.length > 0) {
   process.exit(1);
 }
 
-const note = args.values.note ? `\n\nGenerated for: ${args.values.note}` : "";
-const header = `/**
- * TypeScript declarations for @ningh-o/opencv-js — GENERATED from the built
- * opencv.js artifact by scripts/gen-types.mjs. Do not edit by hand: member
- * names and shapes come from the artifact itself, so they can never drift
- * from what was published.${note}
- *
- * Free functions are typed as (...args: any[]) => any because WebAssembly
- * exports carry no argument information; the curated interfaces below have
- * precise signatures for the frozen core types.
- */`;
+// Deterministic, sectioned member list: alphabetical (case-insensitive) within
+// each kind, so the same artifact surface always produces the same file.
+const byName = (a, b) =>
+  a.name.localeCompare(b.name, "en", { sensitivity: "base" }) ||
+  (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+const section = (title, key) => {
+  const items = buckets[key].sort(byName).map((e) => e.text);
+  return items.length ? [`  // ---- ${title} ----`, ...items] : [];
+};
+const memberLines = [
+  ...section("Constants", "constants"),
+  ...section("Classes (construct with new; release the native handle with delete)", "classes"),
+  ...section("Free functions", "functions"),
+  ...section("Other exports", "others"),
+];
+
+// Provenance injected into the template header so every build documents what
+// produced the file and how large the surface is.
+if (!template.includes(" * @GENERATED_PROVENANCE@")) {
+  console.error('ERROR: types/template.d.ts is missing the " * @GENERATED_PROVENANCE@" marker line');
+  process.exit(1);
+}
+const stats = `${buckets.constants.length} constants, ${buckets.classes.length} classes, ${buckets.functions.length} free functions, ${instanceInterfaces.length} instance interfaces`;
+const provenanceLines = [];
+if (args.values.note) provenanceLines.push(` * Generated for: ${args.values.note}`);
+provenanceLines.push(` * Surface: ${stats}.`);
+if (args.values["docs-url"]) provenanceLines.push(` * API reference: ${args.values["docs-url"]}`);
+const provenance = [" *", ...provenanceLines].join("\n");
 
 const generatedBlock = memberLines.join("\n");
 const instanceBlock = instanceInterfaces.join("\n\n");
-let output = template.replace("/* @GENERATED_MEMBERS@ */", generatedBlock);
-output = output.replace("export interface CvModule {", `${instanceBlock ? `${instanceBlock}\n\n` : ""}export interface CvModule {`);
-output = output.replace(/^(\/\/[^\n]*\n)+/, `${header.trim()}\n`);
+// Replace the whole placeholder line (whatever its indentation) so the first
+// generated line does not inherit the placeholder's own leading spaces.
+let output = template.replace(/^[ \t]*\/\* @GENERATED_MEMBERS@ \*\/[ \t]*$/m, generatedBlock);
+output = output.replace(
+  "export interface CvModule {",
+  `${instanceBlock ? `${instanceBlock}\n\n` : ""}export interface CvModule {`,
+);
+output = output.replace(" * @GENERATED_PROVENANCE@", provenance);
 writeFileSync(outPath, output);
-console.log(`Generated ${outPath}: ${memberLines.length} members, ${instanceInterfaces.length} class interfaces from ${artifactPath} (curated: ${curatedNames.length} classes)`);
+console.log(
+  `Generated ${outPath}: ${stats} from ${artifactPath} (curated: ${curatedNames.length} classes)`,
+);
