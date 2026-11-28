@@ -1,0 +1,344 @@
+name: Build & Publish
+
+# Builds every (version, variant) pair that is not yet published to npm, then
+# publishes the npm packages via OIDC trusted publishing (no token secret needed)
+# and creates/refreshes one GitHub Release per OpenCV version with the raw artifacts.
+#
+# Failures open (or comment on) a GitHub issue for later triage.
+
+on:
+  workflow_dispatch:
+    inputs:
+      versions:
+        description: "Comma-separated OpenCV versions to build (empty = versions.json manifest)"
+        required: false
+        default: ""
+      variants:
+        description: "Comma-separated variant names to build (empty = all variants)"
+        required: false
+        default: ""
+      force:
+        description: "Rebuild even if already published (npm publish is skipped, releases are refreshed)"
+        required: false
+        default: "false"
+        type: boolean
+
+permissions:
+  contents: write # GitHub Releases
+  issues: write # failure issues
+  id-token: write # npm trusted publishing (OIDC)
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Plan build matrix
+    runs-on: ubuntu-latest
+    outputs:
+      count: ${{ steps.plan.outputs.count }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+      summary: ${{ steps.plan.outputs.summary }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Check npm availability and compute pending builds
+        id: plan
+        run: |
+          force_flag=""
+          if [ "${{ inputs.force }}" = "true" ]; then
+            force_flag="--force"
+          fi
+          # plan-build.mjs always prints a JSON summary (also on failure) and
+          # exits non-zero when the registry is unreachable or the npm package
+          # is not usable yet.
+          node scripts/plan-build.mjs \
+            --versions "${{ inputs.versions }}" \
+            --variants "${{ inputs.variants }}" \
+            $force_flag \
+            > plan-result.json
+          cat plan-result.json
+          {
+            echo "count=$(jq -r '.count' plan-result.json)"
+            echo 'matrix<<MATRIX_JSON'
+            jq -c '.matrix' plan-result.json
+            echo 'MATRIX_JSON'
+            echo 'summary<<SUMMARY_EOF'
+            cat plan-result.json
+            echo 'SUMMARY_EOF'
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Report planning failure
+        if: failure()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const title = 'Build plan failed: npm availability check';
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const stepOutcomes = ${{ toJson(steps) }};
+            const failedSteps = Object.entries(stepOutcomes)
+              .filter(([, step]) => step.outcome === 'failure')
+              .map(([name]) => `- ${name}`)
+              .join('\n') || '- (unknown, see run logs)';
+            const summary = `${{ steps.plan.outputs.summary }}` || '(no plan output captured)';
+            const body = [
+              '## Build plan failed',
+              '',
+              'The npm availability preflight (`scripts/plan-build.mjs`) failed, so nothing was built.',
+              '',
+              '**Failed steps:**',
+              failedSteps,
+              '',
+              'Plan output:',
+              '',
+              '```json',
+              summary,
+              '```',
+              '',
+              `Run: ${runUrl}`,
+              '',
+              'If `packageStatus` is `unclaimed`, complete the one-time npm setup in the README ("One-time npm setup") first.',
+            ].join('\n');
+            const query = `repo:${context.repo.owner}/${context.repo.repo} is:issue is:open in:title "${title}"`;
+            const search = await github.rest.search.issuesAndPullRequests({ q: query, per_page: 5 });
+            const existing = search.data.items.find((item) => item.title === title);
+            if (existing) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: existing.number,
+                body,
+              });
+              core.info(`Commented on existing issue #${existing.number}`);
+            } else {
+              const issue = await github.rest.issues.create({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                title,
+                body,
+                labels: ['build-failure', 'ci'],
+              });
+              core.info(`Created issue #${issue.data.number}`);
+            }
+
+  build:
+    name: Build ${{ matrix.version }} (${{ matrix.variant }})
+    needs: plan
+    if: needs.plan.outputs.count != '0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Checkout emsdk ${{ matrix.emsdk }}
+        uses: actions/checkout@v4
+        with:
+          repository: emscripten-core/emsdk
+          ref: ${{ matrix.emsdk }}
+          path: emsdk
+
+      - name: Cache Emscripten toolchain
+        uses: actions/cache@v4
+        with:
+          path: |
+            emsdk/upstream
+            emsdk/node
+            emsdk/.emscripten
+          key: emsdk-${{ matrix.emsdk }}
+
+      - name: Install Emscripten
+        working-directory: emsdk
+        run: |
+          ./emsdk install "${{ matrix.emsdk }}"
+          ./emsdk activate "${{ matrix.emsdk }}"
+
+      - name: Checkout OpenCV ${{ matrix.version }}
+        uses: actions/checkout@v4
+        with:
+          repository: opencv/opencv
+          ref: ${{ matrix.version }}
+          path: opencv
+
+      - name: Build OpenCV.js
+        env:
+          OPENCV_VERSION: ${{ matrix.version }}
+          VARIANT: ${{ matrix.variant }}
+          DISABLE_MODULES: ${{ matrix.disableModules }}
+          CONFIG_FILTER: ${{ matrix.configFilter }}
+          EXTRA_CMAKE_OPTIONS: ${{ matrix.cmakeOptions }}
+          EXTRA_BUILD_FLAGS: ${{ matrix.buildFlags }}
+        run: bash scripts/build.sh
+
+      - name: Package npm bundle
+        run: |
+          node scripts/make-package.mjs \
+            --name "${{ matrix.packageName }}" \
+            --version "${{ matrix.version }}" \
+            --variant "${{ matrix.variant }}" \
+            --npm-version "${{ matrix.npmVersion }}" \
+            --build-dir build_js/bin \
+            --opencv-dir opencv \
+            --repository-url "${{ github.server_url }}/${{ github.repository }}" \
+            --out dist
+
+      - name: Upgrade npm (OIDC trusted publishing needs npm >= 11.5.1)
+        run: npm install -g npm@latest
+
+      - name: Publish to npm
+        run: |
+          package_name="${{ matrix.packageName }}"
+          npm_version="${{ matrix.npmVersion }}"
+          if npm view "${package_name}@${npm_version}" version > /dev/null 2>&1; then
+            echo "${package_name}@${npm_version} is already published — skipping publish"
+            exit 0
+          fi
+          # Retry once: concurrent publishes of different versions of the same
+          # package can occasionally hit a registry write race. Scoped packages
+          # default to "restricted", so --access public is mandatory.
+          npm publish ./dist --provenance --access public --tag "${{ matrix.npmTag }}" \
+            || npm publish ./dist --provenance --access public --tag "${{ matrix.npmTag }}"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.version }}-${{ matrix.variant }}
+          path: dist/
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Report build failure
+        if: failure()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const version = '${{ matrix.version }}';
+            const variant = '${{ matrix.variant }}';
+            const npmVersion = '${{ matrix.npmVersion }}';
+            const title = `Build failed: opencv-js ${version} ${variant} variant`;
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const stepOutcomes = ${{ toJson(steps) }};
+            const failedSteps = Object.entries(stepOutcomes)
+              .filter(([, step]) => step.outcome === 'failure')
+              .map(([name]) => `- ${name}`)
+              .join('\n') || '- (unknown, see run logs)';
+            const body = [
+              '## OpenCV.js build failure',
+              '',
+              '| Field | Value |',
+              '| --- | --- |',
+              `| OpenCV version | ${version} |`,
+              `| Variant | ${variant} |`,
+              `| npm version | ${npmVersion} |`,
+              `| Run | ${runUrl} |`,
+              '',
+              '**Failed steps:**',
+              failedSteps,
+              '',
+              'Troubleshooting hints:',
+              '',
+              '- Per-version overrides (`emsdk`, `cmakeOptions`, `buildFlags`) can be set in `versions.json` without touching any workflow.',
+              '- Variant flags live in `variants.json`.',
+              '- If npm publish failed with E403, check the trusted publisher binding on npmjs.com (see README "One-time npm setup").',
+              '- The Emscripten toolchain cache can be force-refreshed by deleting the `emsdk-*` actions cache.',
+            ].join('\n');
+            const query = `repo:${context.repo.owner}/${context.repo.repo} is:issue is:open in:title "${title}"`;
+            const search = await github.rest.search.issuesAndPullRequests({ q: query, per_page: 5 });
+            const existing = search.data.items.find((item) => item.title === title);
+            if (existing) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: existing.number,
+                body,
+              });
+              core.info(`Commented on existing issue #${existing.number}`);
+            } else {
+              const issue = await github.rest.issues.create({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                title,
+                body,
+                labels: ['build-failure', 'ci'],
+              });
+              core.info(`Created issue #${issue.data.number}`);
+            }
+
+  release:
+    name: Publish GitHub releases
+    needs: [plan, build]
+    # 'failure' means some matrix jobs failed but others succeeded — release what
+    # was built (make-releases.sh skips versions without artifacts) instead of
+    # holding successful builds hostage to a single failed version.
+    if: ${{ !cancelled() && (needs.build.result == 'success' || needs.build.result == 'failure') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: dist-*
+          path: dists
+
+      - name: Create or refresh GitHub releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: bash scripts/make-releases.sh dists
+
+      - name: Report release failure
+        if: failure()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const title = 'GitHub release publishing failed';
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const stepOutcomes = ${{ toJson(steps) }};
+            const failedSteps = Object.entries(stepOutcomes)
+              .filter(([, step]) => step.outcome === 'failure')
+              .map(([name]) => `- ${name}`)
+              .join('\n') || '- (unknown, see run logs)';
+            const body = [
+              '## GitHub release publishing failure',
+              '',
+              'The npm builds succeeded but creating/refreshing the GitHub Releases failed.',
+              '',
+              '**Failed steps:**',
+              failedSteps,
+              '',
+              `Run: ${runUrl}`,
+              '',
+              'Rerunning the build workflow with `force: true` refreshes the releases without rebuilding anything already published to npm.',
+            ].join('\n');
+            const query = `repo:${context.repo.owner}/${context.repo.repo} is:issue is:open in:title "${title}"`;
+            const search = await github.rest.search.issuesAndPullRequests({ q: query, per_page: 5 });
+            const existing = search.data.items.find((item) => item.title === title);
+            if (existing) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: existing.number,
+                body,
+              });
+              core.info(`Commented on existing issue #${existing.number}`);
+            } else {
+              const issue = await github.rest.issues.create({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                title,
+                body,
+                labels: ['build-failure', 'ci'],
+              });
+              core.info(`Created issue #${issue.data.number}`);
+            }

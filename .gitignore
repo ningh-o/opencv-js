@@ -1,0 +1,14 @@
+# CI/local byproducts
+node_modules/
+build_js/
+dist/
+build-config-*.py
+plan-result.json
+sync-result.json
+
+# Python
+__pycache__/
+*.pyc
+
+# ZCode session artifacts
+.zcode/

@@ -1,0 +1,96 @@
+#!/usr/bin/env node
+// make-package.mjs — Assemble the npm package directory for one build result.
+//
+// Copies the built opencv.js artifact plus the OpenCV LICENSE into the output
+// directory and generates package.json / README.md for publishing.
+
+import { copyFileSync, mkdirSync, statSync, writeFileSync } from "node:fs";
+import { parseArgs } from "node:util";
+
+const args = parseArgs({
+  options: {
+    version: { type: "string" },
+    variant: { type: "string", default: "default" },
+    name: { type: "string", default: "opencv-js" },
+    "npm-version": { type: "string" },
+    "build-dir": { type: "string", default: "build_js/bin" },
+    "opencv-dir": { type: "string", default: "opencv" },
+    "repository-url": { type: "string", default: "" },
+    out: { type: "string", default: "dist" },
+  },
+});
+
+const values = args.values;
+for (const key of ["version", "npm-version"]) {
+  if (!values[key]) {
+    console.error(`ERROR: --${key} is required`);
+    process.exit(2);
+  }
+}
+
+const artifact = `${values["build-dir"]}/opencv.js`;
+let size;
+try {
+  size = statSync(artifact).size;
+} catch {
+  console.error(`ERROR: build artifact not found: ${artifact}`);
+  process.exit(1);
+}
+// A real OpenCV.js WebAssembly bundle is several MB; a tiny file means the
+// build silently produced something wrong, so fail before publishing.
+if (size < 1024 * 1024) {
+  console.error(`ERROR: build artifact ${artifact} is suspiciously small (${size} bytes)`);
+  process.exit(1);
+}
+
+const outDir = values.out;
+mkdirSync(outDir, { recursive: true });
+copyFileSync(artifact, `${outDir}/opencv.js`);
+try {
+  copyFileSync(`${values["opencv-dir"]}/LICENSE`, `${outDir}/LICENSE`);
+} catch {
+  // The OpenCV checkout always contains LICENSE in CI; keep going if absent so
+  // the script remains usable for local dry runs.
+}
+
+const repoUrl = values["repository-url"] || "https://github.com/ningh-o/opencv-js";
+
+const packageJson = {
+  name: values.name,
+  version: values["npm-version"],
+  description: `OpenCV.js ${values.version} (${values.variant} variant) — WebAssembly build of OpenCV for JavaScript`,
+  main: "./opencv.js",
+  files: ["opencv.js", "LICENSE", "README.md"],
+  keywords: ["opencv", "computer-vision", "wasm", "webassembly", "emscripten", "image-processing"],
+  license: "Apache-2.0",
+  repository: { type: "git", url: `git+${repoUrl}.git` },
+  homepage: repoUrl,
+  bugs: `${repoUrl}/issues`,
+};
+writeFileSync(`${outDir}/package.json`, `${JSON.stringify(packageJson, null, 2)}\n`);
+
+const readme = `# ${values.name}
+
+Self-built [OpenCV.js](https://docs.opencv.org/${values.version}/) ${values.version} (${values.variant} variant), packaged for npm by the [opencv-js build pipeline](${repoUrl}).
+
+## Usage
+
+\`\`\`js
+import cv from "${values.name}";
+// or: const cv = require("${values.name}");
+
+// OpenCV.js initializes asynchronously:
+await new Promise((resolve) => { cv.onRuntimeInitialized = resolve; });
+console.log(cv.getBuildInformation());
+\`\`\`
+
+- OpenCV version: **${values.version}**
+- Variant: **${values.variant}**
+- Built with Emscripten from the official OpenCV sources (WebAssembly + SIMD).
+- License: Apache-2.0 (see LICENSE).
+`;
+writeFileSync(`${outDir}/README.md`, readme);
+
+console.log(
+  `Packaged ${values["npm-version"]} into ${outDir} (opencv.js: ${(size / 1024 / 1024).toFixed(1)} MB)`,
+);

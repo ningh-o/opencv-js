@@ -1,0 +1,122 @@
+name: Scheduled sync
+
+# Weekly check for new stable OpenCV releases. The version manifest is
+# append-only: new stable releases above versions.json's `autoAddFloor` are
+# added (nothing is ever removed), the change is committed, and the build
+# workflow is dispatched for whatever versions are still missing on npm.
+# Any failure opens (or comments on) a GitHub issue.
+
+on:
+  schedule:
+    - cron: "0 3 * * 1" # every Monday 03:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write # commit manifest updates
+  actions: write # dispatch build.yml
+  issues: write # failure issues
+
+jobs:
+  sync:
+    name: Sync versions and dispatch builds
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Sync version manifest with new OpenCV releases
+        id: sync
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          node scripts/collect-versions.mjs > sync-result.json
+          cat sync-result.json
+          {
+            echo "changed=$(jq -r '.changed' sync-result.json)"
+            echo 'summary<<SUMMARY_EOF'
+            cat sync-result.json
+            echo 'SUMMARY_EOF'
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Commit manifest update
+        if: steps.sync.outputs.changed == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          added="$(jq -r '.added | join(", ")' sync-result.json)"
+          git add versions.json
+          git commit -m "chore: add OpenCV ${added} to version manifest"
+          git push
+
+      - name: Dispatch build workflow for missing versions
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # plan-build.mjs exits non-zero when the npm registry is unreachable or
+          # the package is not usable yet — that must fail this job (issue gets
+          # opened) instead of being mistaken for "nothing to build".
+          if ! node scripts/plan-build.mjs > plan-result.json; then
+            echo "plan-build.mjs failed — see plan-result.json" >&2
+            exit 1
+          fi
+          missing="$(jq -r '.missingCount' plan-result.json)"
+          if [ "$missing" = "0" ]; then
+            echo "Everything in the manifest is already published — nothing to build"
+            exit 0
+          fi
+          echo "Dispatching build.yml: ${missing} build(s) pending"
+          gh workflow run build.yml --ref "${{ github.ref_name }}"
+
+      - name: Report sync failure
+        if: failure()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const title = 'Scheduled sync failed';
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const stepOutcomes = ${{ toJson(steps) }};
+            const failedSteps = Object.entries(stepOutcomes)
+              .filter(([, step]) => step.outcome === 'failure')
+              .map(([name]) => `- ${name}`)
+              .join('\n') || '- (unknown, see run logs)';
+            const summary = `${{ steps.sync.outputs.summary }}` || '(no sync output captured)';
+            const body = [
+              '## Scheduled sync failure',
+              '',
+              'The weekly manifest sync / build dispatch failed.',
+              '',
+              '**Failed steps:**',
+              failedSteps,
+              '',
+              'Sync output:',
+              '',
+              '```json',
+              summary,
+              '```',
+              '',
+              `Run: ${runUrl}`,
+            ].join('\n');
+            const query = `repo:${context.repo.owner}/${context.repo.repo} is:issue is:open in:title "${title}"`;
+            const search = await github.rest.search.issuesAndPullRequests({ q: query, per_page: 5 });
+            const existing = search.data.items.find((item) => item.title === title);
+            if (existing) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: existing.number,
+                body,
+              });
+              core.info(`Commented on existing issue #${existing.number}`);
+            } else {
+              const issue = await github.rest.issues.create({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                title,
+                body,
+                labels: ['build-failure', 'ci'],
+              });
+              core.info(`Created issue #${issue.data.number}`);
+            }

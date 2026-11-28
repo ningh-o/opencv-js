@@ -1,0 +1,13 @@
+{
+  "name": "opencv-js-ci",
+  "private": true,
+  "type": "module",
+  "description": "CI pipeline that self-builds OpenCV.js from source with Emscripten and publishes it to npm (no local build environment required)",
+  "scripts": {
+    "plan": "node scripts/plan-build.mjs",
+    "sync-versions": "node scripts/collect-versions.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
