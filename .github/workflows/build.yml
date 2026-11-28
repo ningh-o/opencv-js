@@ -192,6 +192,11 @@ jobs:
             --repository-url "${{ github.server_url }}/${{ github.repository }}" \
             --out dist
 
+      # Load the built artifact in Node and assert the variant's API surface
+      # (core/imgproc bound, pruned modules absent for the core variant).
+      - name: Smoke test the built artifact
+        run: node scripts/smoke-test.mjs --dir dist --variant "${{ matrix.variant }}"
+
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:

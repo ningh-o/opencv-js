@@ -5,6 +5,8 @@
 // directory and generates package.json / README.md for publishing.
 
 import { copyFileSync, mkdirSync, statSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 const args = parseArgs({
@@ -46,6 +48,10 @@ if (size < 1024 * 1024) {
 const outDir = values.out;
 mkdirSync(outDir, { recursive: true });
 copyFileSync(artifact, `${outDir}/opencv.js`);
+// Generate index.d.ts from THIS artifact so the declarations can never drift
+// from what is being published.
+const genTypesPath = fileURLToPath(new URL("./gen-types.mjs", import.meta.url));
+execFileSync(process.execPath, [genTypesPath, "--dir", outDir], { stdio: "inherit" });
 try {
   copyFileSync(`${values["opencv-dir"]}/LICENSE`, `${outDir}/LICENSE`);
 } catch {
@@ -60,7 +66,8 @@ const packageJson = {
   version: values["npm-version"],
   description: `OpenCV.js ${values.version} (${values.variant} variant) — WebAssembly build of OpenCV for JavaScript`,
   main: "./opencv.js",
-  files: ["opencv.js", "LICENSE", "README.md"],
+  types: "./index.d.ts",
+  files: ["opencv.js", "index.d.ts", "LICENSE", "README.md"],
   keywords: ["opencv", "computer-vision", "wasm", "webassembly", "emscripten", "image-processing"],
   license: "Apache-2.0",
   repository: { type: "git", url: `git+${repoUrl}.git` },
@@ -92,6 +99,7 @@ cvModule.then((cv) => console.log(cv.getBuildInformation()));
 - OpenCV version: **${values.version}**
 - Variant: **${values.variant}**
 - Built with Emscripten from the official OpenCV sources (WebAssembly + SIMD).
+- TypeScript declarations included (\`index.d.ts\`).
 - License: Apache-2.0 (see LICENSE).
 `;
 writeFileSync(`${outDir}/README.md`, readme);
