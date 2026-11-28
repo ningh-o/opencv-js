@@ -63,12 +63,14 @@ print(max(members, key=key) if members else "0.0.0")
 ')"
 
   # Move the family tag only when this version is at the top of its family.
+  # Otherwise fall back to a fixed neutral tag — npm rejects tag names that
+  # look like semver ranges, so the version string itself cannot be used.
   base="${version%%-*}"
   maxv="$(printf '%s\n%s\n' "$highest" "$base" | sort -V | tail -n1)"
   if [ "$base" = "$maxv" ]; then
     tag="$family"
   else
-    tag="$version"
+    tag="legacy"
   fi
 
   echo "Publishing ${name}@${version} (dist-tag: ${tag})"
