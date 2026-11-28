@@ -23,7 +23,9 @@ fi
 # sort -V orders plain versions before their suffixed variants and lower versions
 # before higher ones (dist-4.13.0 < dist-4.13.0-core < dist-4.14.0 < ... < dist-5.1.0).
 for dir in $(ls "$root" | sort -V); do
-  pkg_dir="$root/$dir"
+  # Absolute path: a relative path like "dists/dist-5.0.0-core" would be parsed
+  # by npm as a GitHub user/repo shorthand (EALLOWGIT) instead of a folder.
+  pkg_dir="$(cd "$root/$dir" && pwd)"
   name="$(jq -r '.name' "$pkg_dir/package.json")"
   version="$(jq -r '.version' "$pkg_dir/package.json")"
 
