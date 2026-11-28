@@ -1,18 +1,18 @@
 {
   "default": {
-    "description": "Official default module set (core, imgproc, objdetect, video, dnn, features2d, photo, calib3d)",
+    "description": "Official default module set (core, imgproc, objdetect, video, dnn, features2d, photo, calib3d). Revision 0 publishes as X.Y.Z; revision N publishes as X.Y.Z-default.N.",
     "disableModules": [],
     "configFilter": null,
     "npmSuffix": null,
-    "npmRevision": 0,
+    "npmRevision": 1,
     "npmTag": "latest"
   },
   "core": {
-    "description": "Tree-shaken build exposing only the core and imgproc JS API. All OpenCV modules stay compiled and wrapped (the OpenCV 5.x binding generator fails to wrap non-core modules when they are pruned at the CMake level); the whitelist filter limits the generated bindings and the linker drops the unreferenced code.",
+    "description": "Tree-shaken build exposing only the core and imgproc JS API. All OpenCV modules stay compiled and wrapped (the OpenCV 5.x binding generator fails to wrap non-core modules when they are pruned at the CMake level); the whitelist filter limits the generated bindings and the linker drops the unreferenced code. Publishes as X.Y.Z-core.N.",
     "disableModules": [],
     "configFilter": ["core", "imgproc"],
     "npmSuffix": "core",
-    "npmRevision": 0,
+    "npmRevision": 1,
     "npmTag": "core"
   }
 }

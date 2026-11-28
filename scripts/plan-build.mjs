@@ -141,8 +141,18 @@ if (packageStatus !== "published") {
 }
 
 // 3. Build the matrix from every (version, variant) pair whose npm version is missing.
-const npmVersionFor = (version, def) =>
-  def.npmSuffix ? `${version}-${def.npmSuffix}.${def.npmRevision ?? 0}` : version;
+// Version scheme (npm versions are immutable, so recipe changes republish under
+// an incremented revision):
+//   default variant, revision 0 -> X.Y.Z
+//   default variant, revision N -> X.Y.Z-default.N
+//   core variant, revision N    -> X.Y.Z-core.N
+const npmVersionFor = (version, def) => {
+  const revision = def.npmRevision ?? 0;
+  if (!def.npmSuffix) {
+    return revision > 0 ? `${version}-default.${revision}` : version;
+  }
+  return `${version}-${def.npmSuffix}.${revision}`;
+};
 
 const include = [];
 let missingCount = 0;

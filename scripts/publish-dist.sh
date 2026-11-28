@@ -34,17 +34,26 @@ for dir in $(ls "$root" | sort -V); do
     continue
   fi
 
-  # Family tag: "latest" for plain versions, the variant name for suffixed ones
-  # (e.g. 5.1.0-core.0 -> core). suffix="" selects the plain family.
-  family="latest"
-  suffix=""
-  if [[ "$version" == *-* ]]; then
-    family="${version##*-}"
-    family="${family%.*}"
-    suffix="$family"
-  fi
+  # Family tag: the plain versions and the -default.N republishes form the
+  # "latest" family; -core.N republishes form the "core" family.
+  case "$version" in
+    *-core.*)
+      family="core"
+      suffix="core"
+      ;;
+    *-default.*)
+      family="latest"
+      suffix="default"
+      ;;
+    *)
+      family="latest"
+      suffix=""
+      ;;
+  esac
 
   # Highest version of this family currently on the registry (semver-aware).
+  # The latest family spans plain versions AND -default.N republishes, so a
+  # republish never drags the tag below a plain release.
   highest="$(npm view "$name" versions --json 2>/dev/null | suffix="$suffix" python3 -c '
 import json, os, re
 import sys
@@ -53,7 +62,11 @@ def key(v):
     return tuple(int(x) for x in v.split("."))
 members = []
 for v in json.load(sys.stdin):
-    if suffix:
+    if suffix == "default":
+        m = re.match(r"^(\d+\.\d+\.\d+)(?:-default\.\d+)?$", v)
+        if m:
+            members.append(m.group(1))
+    elif suffix:
         m = re.match(r"^(\d+\.\d+\.\d+)-" + re.escape(suffix) + r"\.\d+$", v)
         if m:
             members.append(m.group(1))

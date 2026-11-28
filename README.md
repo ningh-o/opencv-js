@@ -39,6 +39,7 @@ cvModule.then((cv) => console.log(cv.getBuildInformation()));
 
   Tree-shaking for WebAssembly happens at build time: whole modules are pruned via CMake options and the JS binding whitelist is filtered to the kept modules, letting the linker drop the rest.
 - Older versions that need source fixes to compile take patch files under `patches/<version>/` (made by cloning the OpenCV tag, applying the fix, and saving the `git diff`); they are applied automatically before the build, and versions may also override `emsdk`/`cmakeOptions`/`buildFlags` in `versions.json`.
+- Published npm versions are immutable. When the build recipe changes, `npmRevision` in `variants.json` is bumped and the affected variants are republished under revision-suffixed versions (`X.Y.Z-default.N` / `X.Y.Z-core.N`); dist-tags always converge on the highest version of each family.
 
 - Builds target WebAssembly + SIMD. Every published build also has a GitHub Release (`v<opencv-version>`) with the raw artifacts and SHA256 checksums.
 

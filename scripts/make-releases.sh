@@ -62,6 +62,7 @@ for version in $versions; do
   tag="v$version"
   if gh release view "$tag" > /dev/null 2>&1; then
     gh release upload "$tag" "$assets_dir"/*.js --clobber
+    gh release edit "$tag" --notes-file "$notes"
     echo "Refreshed assets of existing release $tag"
   else
     gh release create "$tag" "$assets_dir"/*.js --title "OpenCV.js $version" --notes-file "$notes"
