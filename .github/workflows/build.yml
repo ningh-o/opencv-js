@@ -1,6 +1,6 @@
 name: Build & Publish
 
-# Builds every (version, variant) pair that is not yet published to npm, then
+# Builds every manifest version that is not yet published to npm, then
 # publishes the npm packages via OIDC trusted publishing (no token secret needed)
 # and creates/refreshes one GitHub Release per OpenCV version with the raw artifacts.
 #
@@ -11,10 +11,6 @@ on:
     inputs:
       versions:
         description: "Comma-separated OpenCV versions to build (empty = versions.json manifest)"
-        required: false
-        default: ""
-      variants:
-        description: "Comma-separated variant names to build (empty = all variants)"
         required: false
         default: ""
       force:
@@ -59,7 +55,6 @@ jobs:
           # is not usable yet.
           node scripts/plan-build.mjs \
             --versions "${{ inputs.versions }}" \
-            --variants "${{ inputs.variants }}" \
             $force_flag \
             > plan-result.json
           cat plan-result.json
@@ -126,7 +121,7 @@ jobs:
             }
 
   build:
-    name: Build ${{ matrix.version }} (${{ matrix.variant }})
+    name: Build ${{ matrix.version }}
     needs: plan
     if: needs.plan.outputs.count != '0'
     runs-on: ubuntu-latest
@@ -173,7 +168,6 @@ jobs:
       - name: Build OpenCV.js
         env:
           OPENCV_VERSION: ${{ matrix.version }}
-          VARIANT: ${{ matrix.variant }}
           DISABLE_MODULES: ${{ matrix.disableModules }}
           CONFIG_FILTER: ${{ matrix.configFilter }}
           EXTRA_CMAKE_OPTIONS: ${{ matrix.cmakeOptions }}
@@ -185,22 +179,20 @@ jobs:
           node scripts/make-package.mjs \
             --name "${{ matrix.packageName }}" \
             --version "${{ matrix.version }}" \
-            --variant "${{ matrix.variant }}" \
             --npm-version "${{ matrix.npmVersion }}" \
             --build-dir build_js/bin \
             --opencv-dir opencv \
             --repository-url "${{ github.server_url }}/${{ github.repository }}" \
             --out dist
 
-      # Load the built artifact in Node and assert the variant's API surface
-      # (core/imgproc bound, pruned modules absent for the core variant).
+      # Load the built artifact in Node and assert the API surface.
       - name: Smoke test the built artifact
-        run: node scripts/smoke-test.mjs --dir dist --variant "${{ matrix.variant }}"
+        run: node scripts/smoke-test.mjs --dir dist
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: dist-${{ matrix.version }}-${{ matrix.variant }}
+          name: dist-${{ matrix.version }}
           path: dist/
           retention-days: 7
           if-no-files-found: error
@@ -211,9 +203,8 @@ jobs:
         with:
           script: |
             const version = '${{ matrix.version }}';
-            const variant = '${{ matrix.variant }}';
             const npmVersion = '${{ matrix.npmVersion }}';
-            const title = `Build failed: opencv-js ${version} ${variant} variant`;
+            const title = `Build failed: opencv-js ${version}`;
             const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
             const stepOutcomes = ${{ toJson(steps) }};
             const failedSteps = Object.entries(stepOutcomes)
@@ -225,7 +216,6 @@ jobs:
               '| Field | Value |',
               '| --- | --- |',
               `| OpenCV version | ${version} |`,
-              `| Variant | ${variant} |`,
               `| npm version | ${npmVersion} |`,
               `| Run | ${runUrl} |`,
               '',
@@ -235,7 +225,6 @@ jobs:
               'Troubleshooting hints:',
               '',
               '- Per-version overrides (`emsdk`, `cmakeOptions`, `buildFlags`) can be set in `versions.json` without touching any workflow.',
-              '- Variant flags live in `variants.json`.',
               '- If npm publish failed with E403, check the trusted publisher binding on npmjs.com (see README "One-time npm setup").',
               '- The Emscripten toolchain cache can be force-refreshed by deleting the `emsdk-*` actions cache.',
             ].join('\n');

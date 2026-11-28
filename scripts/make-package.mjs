@@ -12,7 +12,6 @@ import { parseArgs } from "node:util";
 const args = parseArgs({
   options: {
     version: { type: "string" },
-    variant: { type: "string", default: "default" },
     name: { type: "string", default: "opencv-js" },
     "npm-version": { type: "string" },
     "build-dir": { type: "string", default: "build_js/bin" },
@@ -60,7 +59,7 @@ const repoUrl = values["repository-url"] || "https://github.com/ningh-o/opencv-j
 const packageJson = {
   name: values.name,
   version: values["npm-version"],
-  description: `OpenCV.js ${values.version} (${values.variant} variant) — WebAssembly build of OpenCV for JavaScript`,
+  description: `OpenCV.js ${values.version} — WebAssembly build of OpenCV for JavaScript`,
   main: "./opencv.js",
   types: "./index.d.ts",
   files: ["opencv.js", "index.d.ts", "LICENSE", "README.md"],
@@ -78,11 +77,15 @@ writeFileSync(`${outDir}/package.json`, `${JSON.stringify(packageJson, null, 2)}
 // Generate index.d.ts from THIS artifact so the declarations can never drift
 // from what is being published.
 const genTypesPath = fileURLToPath(new URL("./gen-types.mjs", import.meta.url));
-execFileSync(process.execPath, [genTypesPath, "--dir", outDir], { stdio: "inherit" });
+execFileSync(
+  process.execPath,
+  [genTypesPath, "--dir", outDir, "--note", `${values.name}@${values["npm-version"]}`],
+  { stdio: "inherit" },
+);
 
 const readme = `# ${values.name}
 
-Self-built [OpenCV.js](https://docs.opencv.org/${values.version}/) ${values.version} (${values.variant} variant), packaged for npm by the [opencv-js build pipeline](${repoUrl}).
+Self-built [OpenCV.js](https://docs.opencv.org/${values.version}/) ${values.version}, packaged for npm by the [opencv-js build pipeline](${repoUrl}).
 
 ## Usage
 
@@ -101,7 +104,6 @@ cvModule.then((cv) => console.log(cv.getBuildInformation()));
 \`\`\`
 
 - OpenCV version: **${values.version}**
-- Variant: **${values.variant}**
 - Built with Emscripten from the official OpenCV sources (WebAssembly + SIMD).
 - TypeScript declarations included (\`index.d.ts\`).
 - License: Apache-2.0 (see LICENSE).

@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 // plan-build.mjs — Compute the GitHub Actions build matrix for pending OpenCV.js builds.
 //
-// Reads versions.json (version manifest) and variants.json (build variants), checks the
-// npm registry, and emits a JSON document (stdout) describing every (version, variant)
-// pair that is not published yet. Failures are still reported as JSON on stdout so that
-// CI failure-reporting steps can attach them to an issue; human-readable errors go to stderr.
+// Reads versions.json (version manifest), checks the npm registry, and emits a
+// JSON document (stdout) describing every manifest version that is not published
+// yet. Failures are still reported as JSON on stdout so that CI failure-reporting
+// steps can attach them to an issue; human-readable errors go to stderr.
 //
 // Exit codes:
 //   0 — success (matrix may be empty, meaning everything is already published)
@@ -18,9 +18,7 @@ const REGISTRY_BASE = "https://registry.npmjs.org";
 const args = parseArgs({
   options: {
     manifest: { type: "string", default: "versions.json" },
-    "variants-file": { type: "string", default: "variants.json" },
     versions: { type: "string", default: "" },
-    variants: { type: "string", default: "" },
     force: { type: "boolean", default: false },
   },
 });
@@ -32,31 +30,14 @@ function fail(message, payload) {
 }
 
 let manifest;
-let variants;
 try {
   manifest = JSON.parse(readFileSync(args.values.manifest, "utf8"));
-  variants = JSON.parse(readFileSync(args.values["variants-file"], "utf8"));
 } catch (err) {
-  fail(`cannot read manifest/variants files: ${err.message}`);
+  fail(`cannot read manifest: ${err.message}`);
 }
 
 const requestedVersions = args.values.versions.split(",").map((s) => s.trim()).filter(Boolean);
-const requestedVariants = args.values.variants.split(",").map((s) => s.trim()).filter(Boolean);
-
 const versionList = requestedVersions.length > 0 ? requestedVersions : manifest.versions.map((v) => v.version);
-const variantNames = requestedVariants.length > 0 ? requestedVariants : Object.keys(variants);
-
-// Variant names must not contain dashes: they are embedded in npm versions
-// (`<cvVersion>-<suffix>.<revision>`) and release artifact names.
-for (const name of variantNames) {
-  const def = variants[name];
-  if (!def) {
-    fail(`unknown variant "${name}" (known variants: ${Object.keys(variants).join(", ")})`);
-  }
-  if (!/^[a-z][a-z0-9]*$/.test(name)) {
-    fail(`variant name "${name}" is invalid: must match /^[a-z][a-z0-9]*$/ (no dashes)`);
-  }
-}
 
 // 1. Preflight: is the npm registry reachable?
 let registryReachable = false;
@@ -140,43 +121,27 @@ if (packageStatus !== "published") {
   );
 }
 
-// 3. Build the matrix from every (version, variant) pair whose npm version is missing.
-// Version scheme (npm versions are immutable, so recipe changes republish under
-// an incremented revision):
-//   default variant, revision 0 -> X.Y.Z
-//   default variant, revision N -> X.Y.Z-default.N
-//   core variant, revision N    -> X.Y.Z-core.N
-const npmVersionFor = (version, def) => {
-  const revision = def.npmRevision ?? 0;
-  if (!def.npmSuffix) {
-    return revision > 0 ? `${version}-default.${revision}` : version;
-  }
-  return `${version}-${def.npmSuffix}.${revision}`;
-};
-
+// 3. Build the matrix from every manifest version whose npm version is missing.
+// npm versions are immutable, so a recipe change that requires republishing is
+// expressed with an explicit npmVersion override on the manifest entry
+// (e.g. "npmVersion": "5.1.0-2"); without one the npm version equals the
+// OpenCV version.
 const include = [];
 let missingCount = 0;
 for (const version of versionList) {
   const entry = manifest.versions.find((v) => v.version === version) ?? {};
-  for (const name of variantNames) {
-    const def = variants[name];
-    const npmVersion = npmVersionFor(version, def);
-    const alreadyPublished = publishedVersions.includes(npmVersion);
-    if (alreadyPublished && !args.values.force) continue;
-    if (!alreadyPublished) missingCount += 1;
-    include.push({
-      version,
-      variant: name,
-      packageName: manifest.package,
-      npmVersion,
-      npmTag: def.npmTag ?? "latest",
-      emsdk: entry.emsdk ?? manifest.defaults?.emsdk ?? "4.0.20",
-      disableModules: (def.disableModules ?? []).join(","),
-      configFilter: (def.configFilter ?? []).join(","),
-      cmakeOptions: (entry.cmakeOptions ?? []).join(" "),
-      buildFlags: entry.buildFlags ?? "",
-    });
-  }
+  const npmVersion = entry.npmVersion ?? version;
+  const alreadyPublished = publishedVersions.includes(npmVersion);
+  if (alreadyPublished && !args.values.force) continue;
+  if (!alreadyPublished) missingCount += 1;
+  include.push({
+    version,
+    packageName: manifest.package,
+    npmVersion,
+    emsdk: entry.emsdk ?? manifest.defaults?.emsdk ?? "4.0.20",
+    cmakeOptions: (entry.cmakeOptions ?? []).join(" "),
+    buildFlags: entry.buildFlags ?? "",
+  });
 }
 
 console.log(
