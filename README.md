@@ -14,12 +14,17 @@ npm install @ningh-o/opencv-js@4.14.0-core.0 # a specific version of the core va
 ```
 
 ```js
-import cv from "@ningh-o/opencv-js";
-// or: const cv = require("@ningh-o/opencv-js");
-
-// OpenCV.js initializes asynchronously:
-await new Promise((resolve) => { cv.onRuntimeInitialized = resolve; });
+import cvModule from "@ningh-o/opencv-js";
+// The package exports a Promise that resolves to the initialized module:
+const cv = await cvModule;
 console.log(cv.getBuildInformation());
+```
+
+CommonJS: `require("@ningh-o/opencv-js")` returns the same Promise:
+
+```js
+const cvModule = require("@ningh-o/opencv-js");
+cvModule.then((cv) => console.log(cv.getBuildInformation()));
 ```
 
 ## Versions and variants

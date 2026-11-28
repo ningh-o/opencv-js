@@ -76,12 +76,17 @@ Self-built [OpenCV.js](https://docs.opencv.org/${values.version}/) ${values.vers
 ## Usage
 
 \`\`\`js
-import cv from "${values.name}";
-// or: const cv = require("${values.name}");
-
-// OpenCV.js initializes asynchronously:
-await new Promise((resolve) => { cv.onRuntimeInitialized = resolve; });
+import cvModule from "${values.name}";
+// The package exports a Promise that resolves to the initialized module:
+const cv = await cvModule;
 console.log(cv.getBuildInformation());
+\`\`\`
+
+CommonJS: \`require("${values.name}")\` returns the same Promise:
+
+\`\`\`js
+const cvModule = require("${values.name}");
+cvModule.then((cv) => console.log(cv.getBuildInformation()));
 \`\`\`
 
 - OpenCV version: **${values.version}**
